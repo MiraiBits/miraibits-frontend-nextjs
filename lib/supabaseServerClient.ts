@@ -1,5 +1,5 @@
 import { Buffer } from 'node:buffer';
-import { createClient } from '@supabase/supabase-js';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 function base64UrlDecode(input: string) {
   const normalized = input.replace(/-/g, '+').replace(/_/g, '/');
@@ -26,24 +26,41 @@ function deriveSupabaseUrl(anonKey?: string | null, providedUrl?: string | null)
   return null;
 }
 
-const supabaseAnonKey = process.env.SUPABASE_ANON_KEY;
-const supabaseUrl = deriveSupabaseUrl(
-  supabaseAnonKey,
-  process.env.SUPABASE_URL ?? process.env.NEXT_PUBLIC_SUPABASE_URL
-);
+let cachedClient: SupabaseClient | null = null;
 
-if (!supabaseUrl) {
-  throw new Error(
-    'Missing SUPABASE_URL environment variable and could not derive project URL from SUPABASE_ANON_KEY.'
+export function getSupabaseServerClient(): SupabaseClient {
+  if (cachedClient) {
+    return cachedClient;
+  }
+
+  const supabaseAnonKey = process.env.SUPABASE_ANON_KEY;
+  const supabaseUrl = deriveSupabaseUrl(
+    supabaseAnonKey,
+    process.env.SUPABASE_URL ?? process.env.NEXT_PUBLIC_SUPABASE_URL
   );
+
+  if (!supabaseUrl) {
+    throw new Error(
+      'Missing SUPABASE_URL environment variable and could not derive project URL from SUPABASE_ANON_KEY.'
+    );
+  }
+
+  if (!supabaseAnonKey) {
+    throw new Error('Missing SUPABASE_ANON_KEY environment variable.');
+  }
+
+  cachedClient = createClient(supabaseUrl, supabaseAnonKey, {
+    auth: {
+      persistSession: false,
+    },
+  });
+  return cachedClient;
 }
 
-if (!supabaseAnonKey) {
-  throw new Error('Missing SUPABASE_ANON_KEY environment variable.');
-}
-
-export const supabaseServerClient = createClient(supabaseUrl, supabaseAnonKey, {
-  auth: {
-    persistSession: false,
+export const supabaseServerClient: SupabaseClient = new Proxy({} as SupabaseClient, {
+  get(_target, prop, receiver) {
+    const client = getSupabaseServerClient();
+    const value = Reflect.get(client, prop, receiver);
+    return typeof value === 'function' ? value.bind(client) : value;
   },
 });
